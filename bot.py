@@ -4,24 +4,20 @@ from datetime import datetime
 from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
-# 1. Enable logging to see outputs in the Render log console
+# 1. Enable logging
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     level=logging.INFO
 )
 logger = logging.getLogger(__name__)
 
-# Simple in-memory storage (Resets if the bot restarts)
 USER_NOTES = {}
-
-# Keyboard layout for easy navigation
 MAIN_KEYBOARD = [['/help', '/time'], ['/notes', '/clear_notes']]
 REPLY_MARKUP = ReplyKeyboardMarkup(MAIN_KEYBOARD, resize_keyboard=True)
 
 # --- Command Handlers ---
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Sends a welcoming message when /start is issued."""
     user = update.effective_user.first_name
     welcome_text = (
         f"Hi {user}! 👋 Welcome to UtilixBot.\n\n"
@@ -31,7 +27,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(welcome_text, reply_markup=REPLY_MARKUP)
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Displays available commands."""
     help_text = (
         "🤖 **Available Commands:**\n\n"
         "/start - Start the bot\n"
@@ -39,17 +34,15 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/time - Get current UTC time\n"
         "/notes - View your saved text notes\n"
         "/clear_notes - Erase your saved notes\n\n"
-        "💡 **💡 Tip:** Send me any normal text message, and I will instantly analyze it for you!"
+        "💡 **Tip:** Send me any normal text message, and I will instantly analyze it for you!"
     )
     await update.message.reply_text(help_text, parse_mode="Markdown")
 
 async def time_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Returns the current UTC time."""
     now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
     await update.message.reply_text(f"🕒 Current Server Time:\n`{now}`", parse_mode="Markdown")
 
 async def view_notes(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Shows user notes stored in RAM."""
     user_id = update.effective_user.id
     notes = USER_NOTES.get(user_id, [])
     
@@ -60,25 +53,21 @@ async def view_notes(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"📋 **Your Saved Notes:**\n\n{notes_str}", parse_mode="Markdown")
 
 async def clear_notes(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Clears the user's notes."""
     user_id = update.effective_user.id
     USER_NOTES[user_id] = []
     await update.message.reply_text("🗑️ All your temporary notes have been cleared!")
 
-# --- Message Handler (Text Processing) ---
+# --- Message Handler ---
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Processes incoming text and returns text analytics/transformations."""
     text = update.message.text
     user_id = update.effective_user.id
     
-    # Save to temporary in-memory notes
     if user_id not in USER_NOTES:
         USER_NOTES[user_id] = []
-    if len(USER_NOTES[user_id]) < 10:  # Cap at 10 items to save memory
+    if len(USER_NOTES[user_id]) < 10:
         USER_NOTES[user_id].append(text)
     
-    # Analyze text
     char_count = len(text)
     word_count = len(text.split())
     uppercase = text.upper()
@@ -97,35 +86,48 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
     await update.message.reply_text(response, parse_mode="Markdown")
 
-# --- Main Application Runner ---
+# --- Asynchronous Main Loop ---
 
-def main():
-    """Start the bot using Long Polling."""
+async def run_bot():
     import os
-    
-    # Fetch token from Render Environment Variables safely
     TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
     
     if not TOKEN:
         logger.error("CRITICAL ERROR: TELEGRAM_BOT_TOKEN environment variable is missing!")
         return
 
-    # Build the application
+    # Initialize the bot application
     application = Application.builder().token(TOKEN).build()
 
-    # Register commands
+    # Handlers
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("time", time_command))
     application.add_handler(CommandHandler("notes", view_notes))
     application.add_handler(CommandHandler("clear_notes", clear_notes))
-
-    # Register text message handler
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
 
-    # Start polling (This keeps the background worker running forever)
-    logger.info("Bot is starting polling...")
-    application.run_polling(drop_pending_updates=True)
+    # Manually handle the lifecycle asynchronously to ensure Python 3.14 compatibility
+    await application.initialize()
+    await application.updater.start_polling(drop_pending_updates=True)
+    await application.start()
+    
+    logger.info("Bot is successfully polling in the async loop...")
+    
+    # Keep running until the background worker is stopped by Render
+    try:
+        while True:
+            await asyncio.sleep(3600)
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        await application.updater.stop()
+        await application.stop()
+        await application.shutdown()
+
+def main():
+    # Use asyncio.run to properly establish a MainThread event loop
+    asyncio.run(run_bot())
 
 if __name__ == '__main__':
     main()
